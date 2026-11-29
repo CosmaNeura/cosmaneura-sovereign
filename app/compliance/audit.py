@@ -27,8 +27,34 @@ from typing import Any, Optional
 from app.config import ComplianceProfile, Settings, get_settings
 
 
+# The legacy file sink is reachable from anonymous public traffic, so its disk
+# use is fixed: the live file and one rotated predecessor together never exceed
+# this many bytes. Older records are discarded on rotation.
+FILE_SINK_MAX_BYTES = 64 * 1024
+_FILE_SEGMENT_MAX_BYTES = FILE_SINK_MAX_BYTES // 2
+_ROTATED_SUFFIX = ".1"
+_FILE_SINK_FLAGS = os.O_CREAT | os.O_WRONLY | os.O_APPEND
+
+
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _open_segment(path: str) -> tuple[int, int]:
+    """Open (creating 0600) the live audit file and size that same descriptor."""
+    fd = os.open(path, _FILE_SINK_FLAGS, 0o600)
+    try:
+        return fd, os.fstat(fd).st_size
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _report_dropped(*, trace_id: str, event: str, reason: str) -> None:
+    print(
+        f"[AUDIT-DROPPED] trace_id={trace_id} event={event} reason={reason}",
+        file=sys.stderr,
+    )
 
 
 class ReviewDisposition(Enum):
@@ -133,14 +159,36 @@ class AuditLogger:
             line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
 
             if self.s.audit_sink == "file":
-                # Create with owner-only permissions (0600) on first write.
-                if not os.path.exists(self.s.audit_path):
-                    fd = os.open(self.s.audit_path,
-                                 os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
-                    os.close(fd)
-                with open(self.s.audit_path, "a", encoding="utf-8") as fh:
-                    fh.write(line + "\n")
+                self._append_bounded(line, trace_id=trace_id, event=event)
             else:
                 print(f"[AUDIT] {line}", file=sys.stderr)
 
             self._prev_chain = chain
+
+    def _append_bounded(self, line: str, *, trace_id: str, event: str) -> None:
+        """Append within ``FILE_SINK_MAX_BYTES`` across the file and one rotation.
+
+        Caller holds ``self._lock``. The size decision is taken from the open
+        descriptor that receives the write, never from a separate path lookup.
+        """
+        data = (line + "\n").encode("utf-8")
+        if len(data) > _FILE_SEGMENT_MAX_BYTES:
+            _report_dropped(trace_id=trace_id, event=event, reason="oversize")
+            return
+        path = self.s.audit_path
+        fd, size = _open_segment(path)
+        if size + len(data) > _FILE_SEGMENT_MAX_BYTES:
+            os.close(fd)
+            os.replace(path, path + _ROTATED_SUFFIX)
+            fd, size = _open_segment(path)
+        try:
+            if size + len(data) > _FILE_SEGMENT_MAX_BYTES:
+                # Another writer refilled the path after rotation. Never
+                # exceed the ceiling; the response must not fail on audit.
+                _report_dropped(trace_id=trace_id, event=event, reason="full")
+                return
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
