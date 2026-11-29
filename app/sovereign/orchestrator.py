@@ -782,6 +782,24 @@ class Sovereign:
             safety_notice="upstream_unavailable",
         )
 
+    def emergency_guidance(self, *, trace_id: str, audit: bool) -> ChatResponse:
+        """Static acute-emergency guidance with no mount, model, or authority.
+
+        ``audit=False`` is for callers that have already refused the request
+        per-request work (a rate-limited public client); it performs no I/O.
+        """
+        profile = ComplianceProfile(Persona.PATIENT)
+        if audit:
+            self.audit.record(trace_id=trace_id, profile=profile, event="emergency_shortcircuit")
+        return ChatResponse(
+            answer=safety.EMERGENCY_MESSAGE, intent=Intent.EMERGENCY,
+            persona=profile.persona, citations=[], doctrinal_review=None,
+            structured={}, safety_notice="emergency", trace_id=trace_id,
+            presentation=EmergencyPresentation(
+                mode="emergency", suppress=[], human_contact=None,
+            ),
+        )
+
     async def _handle(
         self,
         request: ChatRequest,
@@ -803,16 +821,7 @@ class Sovereign:
         # otherwise be rejected. The static response does not resolve a mount,
         # call a model, or infer authority from the body persona.
         if safety.detect_emergency(request.message):
-            profile = ComplianceProfile(Persona.PATIENT)
-            self.audit.record(trace_id=trace_id, profile=profile, event="emergency_shortcircuit")
-            return ChatResponse(
-                answer=safety.EMERGENCY_MESSAGE, intent=Intent.EMERGENCY,
-                persona=profile.persona, citations=[], doctrinal_review=None,
-                structured={}, safety_notice="emergency", trace_id=trace_id,
-                presentation=EmergencyPresentation(
-                    mode="emergency", suppress=[], human_contact=None,
-                ),
-            )
+            return self.emergency_guidance(trace_id=trace_id, audit=True)
 
         if self.s.platform_agent_api_enabled and client_turn_id is None:
             raise MountResolutionError(

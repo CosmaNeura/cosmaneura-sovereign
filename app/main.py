@@ -30,7 +30,7 @@ from app.schemas import (ChatRequest, ChatResponse,
                          SovereignProblemDetails)
 from app.security.auth import AuthError, Principal, TokenVerifier, resolve_principal
 from app.security.mount import MountResolutionError
-from app.security.rate_limit import TokenBucketRateLimiter
+from app.security.rate_limit import RateLimitDecision, TokenBucketRateLimiter
 from app.clients.conversation_read import (
     ConversationReadError, ConversationReadRequest, ConversationReadResponse,
 )
@@ -643,6 +643,29 @@ def _client_ip(request: Request) -> str:
     return "unknown"
 
 
+def _public_rate_limit_decision(request: Request) -> Optional[RateLimitDecision]:
+    """Spend one per-address token on the anonymous public mount."""
+    if _settings.mount_profile != MountProfile.PUBLIC:
+        return None
+    return _public_chat_limiter.check(_client_ip(request))
+
+
+def _public_request_admitted(request: Request) -> bool:
+    decision = _public_rate_limit_decision(request)
+    return decision is None or decision.allowed
+
+
+def _require_public_request_admitted(request: Request) -> None:
+    decision = _public_rate_limit_decision(request)
+    if decision is not None and not decision.allowed:
+        raise SovereignHTTPError(
+            status_code=429,
+            code="RATE_LIMITED",
+            retryable=True,
+            retry_after_seconds=decision.retry_after_seconds,
+        )
+
+
 @app.post("/chat", response_model=EmbedChatResponse)
 async def chat(
     request: EmbedChatRequest,
@@ -670,26 +693,26 @@ async def chat(
         _require_local_named_beta_request(request)
 
     # The public mount's only pre-context exception is deterministic acute-
-    # emergency guidance. It performs no model call or mount resolution.
+    # emergency guidance. It performs no model call or mount resolution, but
+    # it still spends a public token before the audited pipeline runs.
     if safety.detect_emergency(request.message):
-        response = await _sovereign.handle(
-            pipeline_request,
-            principal=principal,
-        )
+        if _public_request_admitted(http_request):
+            response = await _sovereign.handle(
+                pipeline_request,
+                principal=principal,
+            )
+        else:
+            # A limited client still sees the guidance; it gets no audit
+            # write or other per-request work.
+            response = _sovereign.emergency_guidance(
+                trace_id=uuid.uuid4().hex, audit=False,
+            )
         return response.model_copy(
             update={"client_turn_id": request.client_turn_id}
         )
     if not direct_provider_host:
         _require_embed_version(http_request)
-    if _settings.mount_profile == MountProfile.PUBLIC:
-        decision = _public_chat_limiter.check(_client_ip(http_request))
-        if not decision.allowed:
-            raise SovereignHTTPError(
-                status_code=429,
-                code="RATE_LIMITED",
-                retryable=True,
-                retry_after_seconds=decision.retry_after_seconds,
-            )
+    _require_public_request_admitted(http_request)
     authorization = _one_raw_header(http_request, "Authorization")
     client_turn_value = _one_raw_header(
         http_request, "X-Cosmaneura-Client-Turn-ID"
@@ -922,6 +945,9 @@ async def digest(
             code="SERVICE_UNAVAILABLE",
             retryable=False,
         )
+    # Anonymous public digest attempts resolve a mount and append an audit
+    # record before they are refused, so they share the public chat budget.
+    _require_public_request_admitted(http_request)
     authorization = _one_raw_header(http_request, "Authorization")
     client_turn_value = _one_raw_header(
         http_request, "X-Cosmaneura-Client-Turn-ID"
