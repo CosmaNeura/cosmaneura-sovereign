@@ -1141,7 +1141,7 @@ def test_procfile_external_parser_preserves_exact_web_command() -> None:
         check=True,
     )
     assert json.loads(result.stdout) == {
-        "web": "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+        "web": "uvicorn app.main:app --host 0.0.0.0 --port 8000 --limit-concurrency 8"
     }
     variables = (ROOT / "infra" / "variables.tf").read_text()
     preflight = (ROOT / "infra" / "scripts" / "preflight.sh").read_text()
