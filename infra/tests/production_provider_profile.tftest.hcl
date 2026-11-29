@@ -106,7 +106,7 @@ mock_provider "external" {
         REASONING_MODEL                       = "gpt-5.6-sol"
         SESSION_PREP_CONTEXT_SOURCE           = "synthetic"
         SOVEREIGN_MODE                        = "hybrid"
-        web                                   = "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+        web                                   = "uvicorn app.main:app --host 0.0.0.0 --port 8000 --limit-concurrency 8"
       }
     }
   }

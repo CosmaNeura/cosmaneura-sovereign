@@ -94,7 +94,7 @@ def env_container():
             for name in ("Readiness", "Startup", "Liveness")
         ],
         "command": None,
-        "args": ["uvicorn app.main:app --host 0.0.0.0 --port 8000"],
+        "args": ["uvicorn app.main:app --host 0.0.0.0 --port 8000 --limit-concurrency 8"],
         "env": entries,
     }
 

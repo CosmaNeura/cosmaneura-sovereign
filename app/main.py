@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import ClientDisconnect
 
 from app.compliance import safety
 from app.clients.labs import SANDBOX_LABEL
@@ -30,7 +31,8 @@ from app.schemas import (ChatRequest, ChatResponse,
                          SovereignProblemDetails)
 from app.security.auth import AuthError, Principal, TokenVerifier, resolve_principal
 from app.security.mount import MountResolutionError
-from app.security.rate_limit import TokenBucketRateLimiter
+from app.security.rate_limit import (ConcurrencyLimiter, RateLimitDecision,
+                                     TokenBucketRateLimiter)
 from app.clients.conversation_read import (
     ConversationReadError, ConversationReadRequest, ConversationReadResponse,
 )
@@ -537,6 +539,51 @@ if _settings.cors_allow_origins:
 # Reject oversized bodies before they are parsed (defense-in-depth on top of the
 # per-field length limits in schemas.py).
 _MAX_BODY_BYTES = 256 * 1024
+# A body may grow past this prefix only after admission: an allowed public
+# token (on the public mount) and one of the few process-wide body slots. A
+# valid embed chat, and so a pre-context emergency, fits inside the prefix.
+_UNADMITTED_BODY_BYTES = 16 * 1024
+# Each slot holder may retain up to _MAX_BODY_BYTES for the life of its request.
+_MAX_CONCURRENT_BODY_READS = 8
+_body_read_slots = ConcurrencyLimiter(_MAX_CONCURRENT_BODY_READS)
+
+
+def _public_admission(request: Request) -> Optional[RateLimitDecision]:
+    """Consume this chat request's one public token and bind it to the request."""
+    if _settings.mount_profile != MountProfile.PUBLIC:
+        return None
+    decision = getattr(request.state, "public_admission", None)
+    if decision is None:
+        decision = _public_chat_limiter.check(_client_ip(request))
+        request.state.public_admission = decision
+    return decision
+
+
+def _public_body_admission(request: Request) -> Optional[RateLimitDecision]:
+    """Decide, before any body byte is read, whether this address may send one.
+
+    Only /chat spends a token. Every other route is refused while the address
+    is exhausted, so no route lets a limited client park a body.
+    """
+    if _settings.mount_profile != MountProfile.PUBLIC:
+        return None
+    if request.url.path == "/chat":
+        return _public_admission(request)
+    return _public_chat_limiter.peek(_client_ip(request))
+
+
+def _body_refused(request: Request, retry_after_seconds: int) -> JSONResponse:
+    # The unread remainder is discarded by closing, never buffered.
+    response = _problem_response(
+        status_code=429,
+        code="RATE_LIMITED",
+        retryable=True,
+        retry_after_seconds=retry_after_seconds,
+        headers={"Connection": "close"},
+    )
+    if request.url.path in _PROTECTED_EMBED_PATHS:
+        response.headers[_EMBED_VERSION_HEADER] = _EMBED_VERSION
+    return response
 
 
 @app.middleware("http")
@@ -578,32 +625,92 @@ async def _security_middleware(request: Request, call_next):
                 response.headers[_EMBED_VERSION_HEADER] = _EMBED_VERSION
             return response
 
-    # Content-Length is only a hint. Count the actual ASGI request chunks so
-    # chunked and HTTP/2 bodies cannot bypass the 256 KiB boundary. Caching the
-    # bounded bytes lets FastAPI/Pydantic consume exactly the verified body.
-    chunks: list[bytes] = []
-    actual_length = 0
-    async for chunk in request.stream():
-        actual_length += len(chunk)
-        if actual_length > _MAX_BODY_BYTES:
+    # Admission is decided before the first body byte is pulled and is bound to
+    # this request, so the route acts on the same decision instead of
+    # consulting the bucket again after the body is already in memory.
+    admission_decided = bool(transfer_encodings) or bool(declared_length)
+    admission = _public_body_admission(request) if admission_decided else None
+    slot_held = False
+
+    def admit_past_prefix() -> Optional[JSONResponse]:
+        nonlocal slot_held
+        if admission is not None and not admission.allowed:
+            return _body_refused(request, admission.retry_after_seconds)
+        if not _body_read_slots.try_acquire():
+            return _body_refused(request, 1)
+        slot_held = True
+        return None
+
+    try:
+        # A denied /chat may still deliver a short body so the route can give
+        # deterministic emergency guidance; no other route has that exception.
+        if (
+            admission is not None
+            and not admission.allowed
+            and request.url.path != "/chat"
+        ):
+            return _body_refused(request, admission.retry_after_seconds)
+        if declared_length is not None and declared_length > _UNADMITTED_BODY_BYTES:
+            refused = admit_past_prefix()
+            if refused is not None:
+                return refused
+
+        # Content-Length is only a hint. Count the actual ASGI request chunks
+        # so chunked and HTTP/2 bodies cannot bypass the 256 KiB boundary or
+        # the admission prefix. Caching the bounded bytes lets FastAPI/Pydantic
+        # consume exactly the verified body.
+        body = bytearray()
+        more_body = True
+        while True:
+            if not slot_held and (
+                len(body) > _UNADMITTED_BODY_BYTES
+                or (more_body and len(body) >= _UNADMITTED_BODY_BYTES)
+            ):
+                refused = admit_past_prefix()
+                if refused is not None:
+                    return refused
+            if not more_body:
+                break
+            message = await request.receive()
+            if message["type"] == "http.disconnect":
+                raise ClientDisconnect()
+            if message["type"] != "http.request":
+                continue
+            body += message.get("body", b"")
+            more_body = message.get("more_body", False)
+            if len(body) > _MAX_BODY_BYTES:
+                response = _problem_response(
+                    status_code=413,
+                    code="VALIDATION_FAILED",
+                )
+                if request.url.path in _PROTECTED_EMBED_PATHS:
+                    response.headers[_EMBED_VERSION_HEADER] = _EMBED_VERSION
+                return response
+            if not admission_decided and (body or more_body):
+                # A body that arrived without any framing header.
+                admission_decided = True
+                admission = _public_body_admission(request)
+                if (
+                    admission is not None
+                    and not admission.allowed
+                    and request.url.path != "/chat"
+                ):
+                    return _body_refused(request, admission.retry_after_seconds)
+        actual_length = len(body)
+        request._body = bytes(body)  # Starlette's documented body cache slot.
+        del body
+        if declared_length is not None and declared_length != actual_length:
             response = _problem_response(
-                status_code=413,
+                status_code=400,
                 code="VALIDATION_FAILED",
             )
             if request.url.path in _PROTECTED_EMBED_PATHS:
                 response.headers[_EMBED_VERSION_HEADER] = _EMBED_VERSION
             return response
-        chunks.append(chunk)
-    request._body = b"".join(chunks)  # Starlette's documented body cache slot.
-    if declared_length is not None and declared_length != actual_length:
-        response = _problem_response(
-            status_code=400,
-            code="VALIDATION_FAILED",
-        )
-        if request.url.path in _PROTECTED_EMBED_PATHS:
-            response.headers[_EMBED_VERSION_HEADER] = _EMBED_VERSION
-        return response
-    response = await call_next(request)
+        response = await call_next(request)
+    finally:
+        if slot_held:
+            _body_read_slots.release()
     if request.url.path in _PROTECTED_EMBED_PATHS:
         response.headers[_EMBED_VERSION_HEADER] = _EMBED_VERSION
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -681,15 +788,14 @@ async def chat(
         )
     if not direct_provider_host:
         _require_embed_version(http_request)
-    if _settings.mount_profile == MountProfile.PUBLIC:
-        decision = _public_chat_limiter.check(_client_ip(http_request))
-        if not decision.allowed:
-            raise SovereignHTTPError(
-                status_code=429,
-                code="RATE_LIMITED",
-                retryable=True,
-                retry_after_seconds=decision.retry_after_seconds,
-            )
+    decision = _public_admission(http_request)
+    if decision is not None and not decision.allowed:
+        raise SovereignHTTPError(
+            status_code=429,
+            code="RATE_LIMITED",
+            retryable=True,
+            retry_after_seconds=decision.retry_after_seconds,
+        )
     authorization = _one_raw_header(http_request, "Authorization")
     client_turn_value = _one_raw_header(
         http_request, "X-Cosmaneura-Client-Turn-ID"
