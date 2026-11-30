@@ -1670,6 +1670,10 @@ class Sovereign:
                 code="JOURNEY_DIGEST_UNAVAILABLE",
                 retryable=False,
             )
+        if "journey-digest:write" not in self.s.deployment_mount.capabilities:
+            # A pinned mount without the capability can never digest. Refuse
+            # before resolving it or spending the audit sink.
+            raise PermissionError("journey digest is not available on this mount")
         trace_id = uuid.uuid4().hex
         resolution = await self.mount_resolver.resolve(MountResolveRequest(
             client_turn_id=client_turn_id or uuid.uuid4(),
