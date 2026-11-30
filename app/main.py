@@ -643,6 +643,20 @@ def _client_ip(request: Request) -> str:
     return "unknown"
 
 
+def _enforce_public_rate_limit(http_request: Request) -> None:
+    """Meter anonymous public-mount work before any orchestration or audit."""
+    if _settings.mount_profile != MountProfile.PUBLIC:
+        return
+    decision = _public_chat_limiter.check(_client_ip(http_request))
+    if not decision.allowed:
+        raise SovereignHTTPError(
+            status_code=429,
+            code="RATE_LIMITED",
+            retryable=True,
+            retry_after_seconds=decision.retry_after_seconds,
+        )
+
+
 @app.post("/chat", response_model=EmbedChatResponse)
 async def chat(
     request: EmbedChatRequest,
@@ -681,15 +695,7 @@ async def chat(
         )
     if not direct_provider_host:
         _require_embed_version(http_request)
-    if _settings.mount_profile == MountProfile.PUBLIC:
-        decision = _public_chat_limiter.check(_client_ip(http_request))
-        if not decision.allowed:
-            raise SovereignHTTPError(
-                status_code=429,
-                code="RATE_LIMITED",
-                retryable=True,
-                retry_after_seconds=decision.retry_after_seconds,
-            )
+    _enforce_public_rate_limit(http_request)
     authorization = _one_raw_header(http_request, "Authorization")
     client_turn_value = _one_raw_header(
         http_request, "X-Cosmaneura-Client-Turn-ID"
@@ -917,6 +923,15 @@ async def digest(
     if _settings.platform_agent_api_enabled:
         # The first platform capability set deliberately omits digest writes.
         # Refuse before reading credentials or opening an interaction lineage.
+        raise SovereignHTTPError(
+            status_code=503,
+            code="SERVICE_UNAVAILABLE",
+            retryable=False,
+        )
+    _enforce_public_rate_limit(http_request)
+    if "journey-digest:write" not in _settings.deployment_mount.capabilities:
+        # The pinned legacy mount can never perform a digest. Refuse before
+        # credentials, mount resolution, or a local audit append.
         raise SovereignHTTPError(
             status_code=503,
             code="SERVICE_UNAVAILABLE",
