@@ -12,12 +12,17 @@ Design rules baked in:
     value-free operational breadcrumbs; the platform owns durable ingestion.
   * The legacy local chain is for offline/dev compatibility only. It does not
     establish independent integrity across process restarts or replicas.
+  * The legacy file sink never does file I/O on the caller's thread (the
+    request event loop) and is size-capped; records it cannot accept go to
+    the stderr sink instead of being dropped.
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
+import queue
 import sys
 import threading
 from datetime import datetime, timezone
@@ -27,8 +32,16 @@ from typing import Any, Optional
 from app.config import ComplianceProfile, Settings, get_settings
 
 
+_FILE_SINK_MAX_BYTES = 64 * 1024 * 1024
+_FILE_SINK_QUEUE_MAX = 4096
+
+
 def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _stderr_sink(line: str) -> None:
+    print(f"[AUDIT] {line}", file=sys.stderr)
 
 
 class ReviewDisposition(Enum):
@@ -61,6 +74,8 @@ class AuditLogger:
         if not self.s.platform_agent_api_enabled:
             self._lock = threading.Lock()
             self._prev_chain = "0" * 64  # legacy process-local continuity only
+            self._file_queue: Optional[queue.Queue[Optional[str]]] = None
+            self._file_writer: Optional[threading.Thread] = None
 
     def record_review_disposition(
         self, *, trace_id: str, profile: ComplianceProfile,
@@ -133,14 +148,62 @@ class AuditLogger:
             line = json.dumps(entry, ensure_ascii=False, sort_keys=True)
 
             if self.s.audit_sink == "file":
-                # Create with owner-only permissions (0600) on first write.
-                if not os.path.exists(self.s.audit_path):
-                    fd = os.open(self.s.audit_path,
-                                 os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
-                    os.close(fd)
-                with open(self.s.audit_path, "a", encoding="utf-8") as fh:
-                    fh.write(line + "\n")
+                self._enqueue_file_line(line)
             else:
-                print(f"[AUDIT] {line}", file=sys.stderr)
+                _stderr_sink(line)
 
             self._prev_chain = chain
+
+    def flush(self) -> None:
+        """Wait until every enqueued file-sink record has been handled."""
+        file_queue = getattr(self, "_file_queue", None)
+        if file_queue is not None:
+            file_queue.join()
+
+    def _enqueue_file_line(self, line: str) -> None:
+        # Called with ``self._lock`` held, so queue order is chain order.
+        if self._file_queue is None or self._file_writer is None:
+            self._file_queue = queue.Queue(maxsize=_FILE_SINK_QUEUE_MAX)
+            self._file_writer = threading.Thread(
+                target=self._drain_file_queue, args=(self._file_queue,),
+                name="audit-file-sink", daemon=True,
+            )
+            self._file_writer.start()
+            atexit.register(self._close_file_writer)
+        try:
+            self._file_queue.put_nowait(line)
+        except queue.Full:
+            _stderr_sink(line)
+
+    def _drain_file_queue(self, file_queue: queue.Queue[Optional[str]]) -> None:
+        while True:
+            line = file_queue.get()
+            try:
+                if line is None:
+                    return
+                self._append_file_line(line)
+            finally:
+                file_queue.task_done()
+
+    def _append_file_line(self, line: str) -> None:
+        data = (line + "\n").encode("utf-8")
+        try:
+            # Owner-only permissions (0600) apply when the file is created.
+            fd = os.open(self.s.audit_path,
+                         os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "ab") as fh:
+                if os.fstat(fd).st_size + len(data) > _FILE_SINK_MAX_BYTES:
+                    _stderr_sink(line)
+                    return
+                fh.write(data)
+        except OSError:
+            _stderr_sink(line)
+
+    def _close_file_writer(self) -> None:
+        if self._file_queue is None or self._file_writer is None:
+            return
+        try:
+            self._file_queue.put(None, timeout=1)
+        except queue.Full:
+            return
+        self._file_writer.join(timeout=5)
