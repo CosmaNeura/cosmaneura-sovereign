@@ -32,6 +32,7 @@ _CAPABILITY_PATTERN = re.compile(r"^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)+$")
 _OPAQUE_REF_PATTERN = re.compile(r"^[A-Za-z0-9._~-]{8,160}$")
 _INTERACTION_REF_PATTERN = re.compile(r"^[A-Za-z0-9._~-]{16,256}$")
 _TRACE_ID_PATTERN = re.compile(r"^[A-Za-z0-9._~-]{16,128}$")
+MIN_MOUNT_CONTEXT_TOKEN_LENGTH = 16
 _SAFE_PLATFORM_PROBLEM_CODES = frozenset({
     "CONTEXT_REQUIRED",
     "CONTEXT_INVALID",
@@ -293,7 +294,7 @@ class PlatformResolver(MountResolver, MountBootstrapper):
             raise MountResolutionError(
                 status_code=401, code="MOUNT_CONTEXT_REQUIRED", retryable=False,
             )
-        if not 16 <= len(value) <= 8192:
+        if not MIN_MOUNT_CONTEXT_TOKEN_LENGTH <= len(value) <= 8192:
             raise MountResolutionError(
                 status_code=401, code="MOUNT_CONTEXT_INVALID", retryable=False,
             )

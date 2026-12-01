@@ -306,8 +306,19 @@ class Settings(BaseSettings):
     public_chat_rate_limit_max_clients: int = Field(
         default=10_000, ge=100, le=1_000_000,
     )
-    # Trust only when a deployment-controlled reverse proxy appends the
-    # right-most X-Forwarded-For hop (Azure Container Apps does).
+    # Every provider route is limited in-process before token verification,
+    # workload-identity issuance, or a platform/model call. The provider app is
+    # likewise pinned to one replica until a shared store is introduced.
+    provider_rate_limit_requests: int = Field(default=60, ge=1, le=10_000)
+    provider_rate_limit_window_seconds: float = Field(
+        default=60.0, gt=0.0, le=86_400.0,
+    )
+    provider_rate_limit_max_clients: int = Field(
+        default=10_000, ge=100, le=1_000_000,
+    )
+    # Selects the client address for both limiters. Trust only when a
+    # deployment-controlled reverse proxy appends the right-most
+    # X-Forwarded-For hop (Azure Container Apps does).
     public_chat_trust_forwarded_for: bool = False
 
     # Explicit legal attestation that the configured LLM inference path is

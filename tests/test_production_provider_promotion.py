@@ -70,6 +70,7 @@ def profile():
             "AZURE_CLIENT_ID": RUNTIME_CLIENT,
             "PLATFORM_WORKLOAD_CLIENT_ID": RUNTIME_CLIENT,
             "AZURE_DEID_ENDPOINT": ENDPOINT,
+            "PUBLIC_CHAT_TRUST_FORWARDED_FOR": "true",
         }
     )
     return values
@@ -139,7 +140,7 @@ def foundation():
             "provisioningState": "Succeeded",
             "latestRevisionName": revision,
             "latestReadyRevisionName": revision,
-            "template": {"scale": {"minReplicas": 1}, "containers": [container]},
+            "template": {"scale": {"minReplicas": 1, "maxReplicas": 1}, "containers": [container]},
         },
     }
     return {
@@ -163,7 +164,7 @@ def foundation():
                 "provisioningState": "Provisioned",
                 "runningState": "Running",
                 "template": {
-                    "scale": {"minReplicas": 1},
+                    "scale": {"minReplicas": 1, "maxReplicas": 1},
                     "containers": [copy.deepcopy(container)],
                 },
             }
@@ -232,6 +233,7 @@ def test_actual_tf_profile_and_exact_runtime_refs(monkeypatch):
         ("AZURE_DEID_ENDPOINT", "https://wrong.synthetic.test"),
         ("OIDC_ALGORITHMS", '["HS256"]'),
         ("MOUNT_TENANT_ID", "<private>"),
+        ("PUBLIC_CHAT_TRUST_FORWARDED_FOR", "false"),
     ],
 )
 def test_actual_profile_overrides_refuse(key, value):
@@ -353,6 +355,8 @@ def change(value, path, replacement):
         ("app.properties.template.containers.0.resources.cpu", True),
         ("app.properties.template.containers.0.resources.memory", "2Gi"),
         ("app.properties.template.scale.minReplicas", 0),
+        ("app.properties.template.scale.maxReplicas", 2),
+        ("app.properties.template.scale.maxReplicas", None),
         ("app.properties.template.containers.0.probes.0.httpGet.port", 80),
         (
             "app.properties.template.containers.0.probes.0.httpGet.httpHeaders",

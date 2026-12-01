@@ -151,6 +151,9 @@ resource "azurerm_container_app" "sovereign" {
   template {
     # >0 so a crashed container self-heals even when config is unchanged.
     min_replicas = 1
+    # The provider rate limiter is process-local, like the public app's. A
+    # shared limiter is required before raising this value.
+    max_replicas = 1
 
     container {
       name   = "${local.base_name}-app-web"
@@ -185,6 +188,13 @@ resource "azurerm_container_app" "sovereign" {
       env {
         name  = "AZURE_DEID_ENDPOINT"
         value = local.azure_deid_endpoint
+      }
+
+      # The per-client provider limiter must key on the address Container Apps
+      # ingress appends, not on the shared ingress peer.
+      env {
+        name  = "PUBLIC_CHAT_TRUST_FORWARDED_FOR"
+        value = "true"
       }
 
       # Unlike the main app (TCP probes), the Sovereign exposes a real health
