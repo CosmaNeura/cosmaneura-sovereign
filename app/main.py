@@ -29,7 +29,7 @@ from app.schemas import (ChatRequest, ChatResponse,
                          SessionPrepRequest, SessionPrepResponse, SessionPrepFactsResponse,
                          SovereignProblemDetails)
 from app.security.auth import AuthError, Principal, TokenVerifier, resolve_principal
-from app.security.mount import MountResolutionError
+from app.security.mount import MIN_MOUNT_CONTEXT_TOKEN_LENGTH, MountResolutionError
 from app.security.rate_limit import TokenBucketRateLimiter
 from app.clients.conversation_read import (
     ConversationReadError, ConversationReadRequest, ConversationReadResponse,
@@ -50,6 +50,11 @@ _public_chat_limiter = TokenBucketRateLimiter(
     requests=_settings.public_chat_rate_limit_requests,
     window_seconds=_settings.public_chat_rate_limit_window_seconds,
     max_clients=_settings.public_chat_rate_limit_max_clients,
+)
+_provider_limiter = TokenBucketRateLimiter(
+    requests=_settings.provider_rate_limit_requests,
+    window_seconds=_settings.provider_rate_limit_window_seconds,
+    max_clients=_settings.provider_rate_limit_max_clients,
 )
 
 _EMBED_VERSION = "1.0"
@@ -342,6 +347,49 @@ def _raw_bearer(authorization: Optional[str]) -> Optional[str]:
             headers={"WWW-Authenticate": "Bearer"},
         )
     return token
+
+
+def _route_bearer(authorization: Optional[str]) -> Optional[str]:
+    """Extract the bearer, refusing mount tokens the platform cannot accept."""
+    token = _raw_bearer(authorization)
+    if (
+        _settings.platform_agent_api_enabled
+        and token is not None
+        and len(token) < MIN_MOUNT_CONTEXT_TOKEN_LENGTH
+    ):
+        raise SovereignHTTPError(
+            status_code=401,
+            code="CONTEXT_INVALID",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token
+
+
+def _require_client_budget(request: Request) -> None:
+    """Spend one per-client token before any credential, platform, or model work.
+
+    Must run before token verification, workload-identity issuance, or mount
+    resolution so an unauthenticated caller cannot drive those calls.
+    """
+    limiter = (
+        _public_chat_limiter
+        if _settings.mount_profile == MountProfile.PUBLIC
+        else _provider_limiter
+    )
+    decision = limiter.check(_client_ip(request))
+    if not decision.allowed:
+        raise SovereignHTTPError(
+            status_code=429,
+            code="RATE_LIMITED",
+            retryable=True,
+            retry_after_seconds=decision.retry_after_seconds,
+        )
+
+
+def _require_provider_budget(request: Request) -> None:
+    """Budget provider routes; public non-chat routes make no outbound call."""
+    if _settings.mount_profile != MountProfile.PUBLIC:
+        _require_client_budget(request)
 
 
 def _one_raw_header(request: Request, name: str) -> Optional[str]:
@@ -663,6 +711,7 @@ async def chat(
         # the otherwise pre-auth emergency shortcut. The anonymous public mount
         # retains its deterministic emergency guidance below.
         _require_embed_version(http_request)
+        _require_client_budget(http_request)
         authorization = _one_raw_header(http_request, "Authorization")
         bearer = _raw_bearer(authorization)
         principal = _principal_from_token(bearer)
@@ -681,20 +730,12 @@ async def chat(
         )
     if not direct_provider_host:
         _require_embed_version(http_request)
-    if _settings.mount_profile == MountProfile.PUBLIC:
-        decision = _public_chat_limiter.check(_client_ip(http_request))
-        if not decision.allowed:
-            raise SovereignHTTPError(
-                status_code=429,
-                code="RATE_LIMITED",
-                retryable=True,
-                retry_after_seconds=decision.retry_after_seconds,
-            )
+        _require_client_budget(http_request)
     authorization = _one_raw_header(http_request, "Authorization")
     client_turn_value = _one_raw_header(
         http_request, "X-Cosmaneura-Client-Turn-ID"
     )
-    bearer = _raw_bearer(authorization)
+    bearer = _route_bearer(authorization)
     if _settings.platform_agent_api_enabled:
         principal = None
         mount_context_token = bearer
@@ -723,7 +764,8 @@ async def conversation_history(
 ) -> ConversationReadResponse:
     """Read recent/accepted-turn state under a fresh mount, without inference."""
     _require_embed_version(http_request)
-    token = _raw_bearer(_one_raw_header(http_request, "Authorization"))
+    _require_provider_budget(http_request)
+    token = _route_bearer(_one_raw_header(http_request, "Authorization"))
     trace_id = uuid.uuid4().hex
     try:
         result = await _sovereign.read_conversation_history(
@@ -741,7 +783,8 @@ async def conversation_history(
 
 async def _citation_display(request, http_request: Request, http_response: Response):
     _require_embed_version(http_request)
-    token = _raw_bearer(_one_raw_header(http_request, "Authorization"))
+    _require_provider_budget(http_request)
+    token = _route_bearer(_one_raw_header(http_request, "Authorization"))
     trace_id = uuid.uuid4().hex
     try:
         result = await _sovereign.read_conversation_display(
@@ -787,8 +830,9 @@ async def session_prep(
 ) -> SessionPrepResponse:
     """Run one explicit, synthetic-only provider Session Prep action."""
     _require_embed_version(http_request)
+    _require_provider_budget(http_request)
     authorization = _one_raw_header(http_request, "Authorization")
-    mount_context_token = _raw_bearer(authorization)
+    mount_context_token = _route_bearer(authorization)
     client_turn_id = _matched_client_turn_id(
         header_value=_one_raw_header(
             http_request, "X-Cosmaneura-Client-Turn-ID"
@@ -810,13 +854,14 @@ async def session_prep_structured_facts(
 ) -> SessionPrepFactsResponse:
     """Opt-in dated facts under the same correlation-only provider action."""
     _require_embed_version(http_request)
+    _require_provider_budget(http_request)
     client_turn_id = _matched_client_turn_id(
         header_value=_one_raw_header(http_request, "X-Cosmaneura-Client-Turn-ID"),
         body_value=request.client_turn_id, required=True,
     )
     outcome = await _sovereign.read_session_prep(
         client_turn_id=client_turn_id,
-        mount_context_token=_raw_bearer(_one_raw_header(http_request, "Authorization")),
+        mount_context_token=_route_bearer(_one_raw_header(http_request, "Authorization")),
         include_structured_facts=True,
     )
     http_response.headers["X-Trace-ID"] = outcome.trace_id
@@ -841,10 +886,11 @@ _LOCAL_PROVIDER_PATHS = [
 @app.get("/welcome")
 async def welcome(http_request: Request) -> dict:
     _require_embed_version(http_request)
+    _require_provider_budget(http_request)
     name = _settings.partner_name
     if _settings.platform_agent_api_enabled:
         authorization = _one_raw_header(http_request, "Authorization")
-        mount_context_token = _raw_bearer(authorization)
+        mount_context_token = _route_bearer(authorization)
         bootstrap = await _sovereign.bootstrap_mount_context(
             mount_context_token=mount_context_token,
         )
@@ -922,6 +968,7 @@ async def digest(
             code="SERVICE_UNAVAILABLE",
             retryable=False,
         )
+    _require_provider_budget(http_request)
     authorization = _one_raw_header(http_request, "Authorization")
     client_turn_value = _one_raw_header(
         http_request, "X-Cosmaneura-Client-Turn-ID"

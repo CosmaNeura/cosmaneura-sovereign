@@ -118,7 +118,8 @@ from app.schemas import (ALL_PRESENTATION_SUPPRESSIONS, AgentResult, ChatRequest
                          SensitiveDisclosurePresentation,
                          StandardPresentation)
 from app.security.auth import Principal
-from app.security.mount import (MountBootstrapRequest, MountBootstrapper,
+from app.security.mount import (MIN_MOUNT_CONTEXT_TOKEN_LENGTH,
+                                MountBootstrapRequest, MountBootstrapper,
                                 MountResolveRequest, MountResolver,
                                 MountResolutionError, PinnedResolver,
                                 PlatformResolver)
@@ -496,7 +497,10 @@ class Sovereign:
         """Proxy current-mount history without interaction or model execution."""
         if not self.s.platform_agent_api_enabled or self.conversation_read is None:
             raise ConversationReadError(403)
-        if mount_context_token is None:
+        if (
+            mount_context_token is None
+            or len(mount_context_token) < MIN_MOUNT_CONTEXT_TOKEN_LENGTH
+        ):
             raise ConversationReadError(401)
         return await self.conversation_read.read_history(
             mount_context_token=mount_context_token, trace_id=trace_id, request=request,
@@ -506,7 +510,10 @@ class Sovereign:
         """Proxy Core-accepted display under a fresh mount; no inference calls."""
         if not self.s.platform_agent_api_enabled or self.conversation_read is None:
             raise ConversationReadError(403)
-        if mount_context_token is None:
+        if (
+            mount_context_token is None
+            or len(mount_context_token) < MIN_MOUNT_CONTEXT_TOKEN_LENGTH
+        ):
             raise ConversationReadError(401)
         return await self.conversation_read.read_display(
             mount_context_token=mount_context_token, trace_id=trace_id, request=request,
