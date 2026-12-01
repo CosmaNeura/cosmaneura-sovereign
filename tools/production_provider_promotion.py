@@ -453,6 +453,7 @@ def runtime_environment(
             "PLATFORM_WORKLOAD_CLIENT_ID",
             "AZURE_DEID_ENDPOINT",
             "MOUNT_PROFILE",
+            "PUBLIC_CHAT_TRUST_FORWARDED_FOR",
         }
     )
     entries = object_list(container.get("env"))
@@ -481,6 +482,7 @@ def runtime_environment(
     require(
         values["AZURE_CLIENT_ID"] == values["PLATFORM_WORKLOAD_CLIENT_ID"] == client_id
         and values["AZURE_DEID_ENDPOINT"] == endpoint
+        and values["PUBLIC_CHAT_TRUST_FORWARDED_FOR"] == "true"
     )
     require(all(values[key] == value for key, value in producer.DARK_ENV.items()))
     # Pure public validation only: source-defined op-reference placeholders are
@@ -499,7 +501,8 @@ def process_profile(
     template: dict[str, Any], container: dict[str, Any]
 ) -> dict[str, Any]:
     require(not template.get("initContainers") and not template.get("volumes"))
-    require(object_value(template.get("scale"))["minReplicas"] == 1)
+    scale = object_value(template.get("scale"))
+    require(scale["minReplicas"] == 1 and scale.get("maxReplicas") == 1)
     resources = object_value(container.get("resources"))
     require(
         type(resources.get("cpu")) in (int, float)
