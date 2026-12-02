@@ -43,7 +43,17 @@ from app.sovereign.orchestrator import INTENT_CAPABILITIES, Sovereign
 _settings = get_settings()
 validate_deployment_configuration(_settings)
 
-app = FastAPI(title="CosmaNeura Sovereign", version="0.1.0")
+# Both container apps take unauthenticated external ingress, so FastAPI's
+# schema and interactive-docs routes are never registered. The contract is
+# published from the private repository, not from the running service.
+app = FastAPI(
+    title="CosmaNeura Sovereign",
+    version="0.1.0",
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
+    swagger_ui_oauth2_redirect_url=None,
+)
 _sovereign = Sovereign(_settings)
 _verifier = TokenVerifier(_settings)
 _public_chat_limiter = TokenBucketRateLimiter(
