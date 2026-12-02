@@ -79,10 +79,10 @@ async def run(
     distinct_origins(public_url, provider_url)
     distinct_tokens(provider_token, non_provider_token)
     public_health = await request_json(client, "GET", public_url, "/healthz")
-    assert_health(public_health, "public", "disabled")
+    assert_health(public_health)
     provider_health = await request_json(client, "GET", provider_url, "/healthz")
-    assert_health(provider_health, "provider_assistant", "disabled")
-    emit("[PASS] both health endpoints report distinct deployment profiles with MOCK_MODE=false")
+    assert_health(provider_health)
+    emit("[PASS] both health endpoints are up and disclose no deployment settings")
 
     public_welcome = await request_json(
         client,

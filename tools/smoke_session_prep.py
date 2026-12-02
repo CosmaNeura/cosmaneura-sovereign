@@ -548,8 +548,8 @@ async def run(
         expected_status=200,
         expected_media_type="application/json",
     )
-    assert_health(health, "provider_assistant", "disabled")
-    emit("[PASS] provider mount reports platform authority with MOCK_MODE=false")
+    assert_health(health)
+    emit("[PASS] provider health endpoint is up and discloses no deployment settings")
 
     mount_token = await _exchange_mount_token(
         client,

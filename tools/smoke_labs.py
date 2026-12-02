@@ -124,7 +124,7 @@ async def run(
     turn_id = uuid.uuid4()
     headers = mount_headers(mount_token, turn_id)
     health = await request_json(client, "GET", provider_url, "/healthz")
-    assert_health(health, "provider_assistant", "disabled")
+    assert_health(health)
     welcome = await request_json(
         client,
         "GET",

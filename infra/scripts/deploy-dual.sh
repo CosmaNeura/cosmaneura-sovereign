@@ -181,25 +181,58 @@ verify_revision() {
   [[ "$actual_image" == "$image" ]]
 }
 
+revision_env() {
+  az containerapp revision show \
+    --name "$1" --resource-group "$RESOURCE_GROUP" --revision "$2" \
+    --query 'properties.template.containers[0].env[].{name:name,value:value,secret_ref:secretRef}' \
+    --output json
+}
+
+# The public /healthz probe is a constant body. MOCK_MODE and the mount profile
+# are read from the verified revision template through the authenticated Azure
+# control plane; the image excludes .env files, so that template is the
+# process configuration.
 smoke_mount() {
-  local app="$1" expected_mount="$2"
-  local fqdn body
+  local app="$1" expected_mount="$2" suffix="$3"
+  local fqdn body env_json
   fqdn="$(app_fqdn "$app")"
   [[ -n "$fqdn" ]] || return 1
   body="$(curl --fail --silent --show-error \
     --retry 12 --retry-all-errors --retry-delay 5 --max-time 15 \
     "https://$fqdn/healthz")"
-  python3 - "$expected_mount" "$body" <<'PY'
+  env_json="$(revision_env "$app" "${app}--${suffix}")"
+  python3 - "$expected_mount" "$body" "$env_json" <<'PY'
 import json
 import sys
 
 expected = sys.argv[1]
-payload = json.loads(sys.argv[2])
-if payload.get("status") != "ok":
-    raise SystemExit("health status is not ok")
-if payload.get("mock_mode") is not False:
+if json.loads(sys.argv[2]) != {"status": "ok"}:
+    raise SystemExit("health probe must return only a fixed ok status")
+items = json.loads(sys.argv[3]) or []
+if not isinstance(items, list):
+    raise SystemExit("revision environment is malformed")
+env = {}
+for item in items:
+    name = item.get("name") if isinstance(item, dict) else None
+    if not isinstance(name, str) or not name or name in env:
+        raise SystemExit("revision has invalid or duplicate environment names")
+    env[name] = item
+
+
+def plain_value(name):
+    item = env.get(name)
+    if (
+        item is None
+        or item.get("secret_ref") is not None
+        or not isinstance(item.get("value"), str)
+    ):
+        raise SystemExit(f"revision must set {name} as a plain value")
+    return item["value"]
+
+
+if plain_value("MOCK_MODE") != "false":
     raise SystemExit("MOCK_MODE must be false")
-if payload.get("mount_profile") != expected:
+if plain_value("MOUNT_PROFILE") != expected:
     raise SystemExit("unexpected mount profile")
 PY
 }
@@ -210,7 +243,7 @@ verify_and_smoke() {
   local attempt
   for attempt in {1..24}; do
     if verify_revision "$app" "$image" "$suffix"; then
-      if smoke_mount "$app" "$expected_mount"; then
+      if smoke_mount "$app" "$expected_mount" "$suffix"; then
         return 0
       fi
       return 1

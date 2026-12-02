@@ -8,7 +8,12 @@ import pytest
 
 from app.clients.labs import SANDBOX_LABEL
 from tools import smoke_labs, smoke_live
-from tools.deployed_smoke import SmokeFailure, distinct_origins, request_json
+from tools.deployed_smoke import (
+    SmokeFailure,
+    assert_health,
+    distinct_origins,
+    request_json,
+)
 
 
 PROVIDER_TOKEN = "provider-header.provider-payload.provider-signature"
@@ -18,14 +23,8 @@ MOUNT_TOKEN = "opaque-platform-mount-token-123456"
 PLATFORM_RECORD_REF = "record_synthetic_123456"
 
 
-def _health(mount: str, auth_mode: str) -> dict:
-    return {
-        "status": "ok",
-        "mock_mode": False,
-        "mount_profile": mount,
-        "auth_mode": auth_mode,
-        "platform_agent_api_enabled": mount == "provider_assistant",
-    }
+def _health() -> dict:
+    return {"status": "ok"}
 
 
 def _welcome(provider: bool, *, labs: bool = True) -> dict:
@@ -83,13 +82,7 @@ def test_live_smoke_checks_mounts_roles_and_public_capability_denial() -> None:
             })
         provider = request.url.host == "provider.test"
         if request.url.path == "/healthz":
-            return httpx.Response(
-                200,
-                json=_health(
-                    "provider_assistant" if provider else "public",
-                    "disabled",
-                ),
-            )
+            return httpx.Response(200, json=_health())
         if request.url.path == "/welcome":
             assert request.headers["X-Cosmaneura-Embed-Version"] == "1.0"
             if provider:
@@ -188,7 +181,7 @@ def test_labs_smoke_checks_one_host_bound_synthetic_preview_read() -> None:
                 "expires_at": "2026-08-19T12:05:00Z",
             })
         if request.url.path == "/healthz":
-            return httpx.Response(200, json=_health("provider_assistant", "disabled"))
+            return httpx.Response(200, json=_health())
         if request.url.path == "/welcome":
             assert request.headers["authorization"] == f"Bearer {MOUNT_TOKEN}"
             assert request.headers["X-Cosmaneura-Embed-Version"] == "1.0"
@@ -279,6 +272,12 @@ def test_smoke_failures_do_not_echo_token_or_response_body() -> None:
         assert PROVIDER_TOKEN not in message
 
     asyncio.run(exercise())
+
+
+def test_health_smoke_rejects_a_probe_that_discloses_settings() -> None:
+    assert_health({"status": "ok"})
+    with pytest.raises(SmokeFailure, match="unexpected body"):
+        assert_health({"status": "ok", "mock_mode": False})
 
 
 def test_smoke_requires_physically_distinct_hostnames() -> None:

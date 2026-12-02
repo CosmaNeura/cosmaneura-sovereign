@@ -118,16 +118,7 @@ class SyntheticDeployment:
 
         assert request.url.host == "provider.test"
         if request.url.path == "/healthz":
-            return httpx.Response(
-                200,
-                json={
-                    "status": "ok",
-                    "mock_mode": False,
-                    "mount_profile": "provider_assistant",
-                    "auth_mode": "disabled",
-                    "platform_agent_api_enabled": True,
-                },
-            )
+            return httpx.Response(200, json={"status": "ok"})
         if request.url.path == "/welcome":
             assert request.headers["authorization"] == f"Bearer {MOUNT_TOKEN}"
             assert request.headers["X-Cosmaneura-Embed-Version"] == "1.0"

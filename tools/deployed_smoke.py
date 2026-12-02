@@ -200,17 +200,15 @@ async def expect_status(
         raise SmokeFailure(f"{path} did not echo embed version 1.0")
 
 
-def assert_health(payload: Mapping[str, Any], mount: str, auth_mode: str) -> None:
-    expected = {
-        "status": "ok",
-        "mock_mode": False,
-        "mount_profile": mount,
-        "auth_mode": auth_mode,
-        "platform_agent_api_enabled": mount == "provider_assistant",
-    }
-    for name, value in expected.items():
-        if payload.get(name) != value:
-            raise SmokeFailure(f"health check has an unexpected {name}")
+def assert_health(payload: Mapping[str, Any]) -> None:
+    """The public probe must be a constant body that discloses no settings.
+
+    Mount profile and MOCK_MODE are verified from the revision template through
+    the authenticated control plane (``infra/scripts/deploy-dual.sh``), and the
+    mount-derived behavior is verified by the welcome and chat checks.
+    """
+    if dict(payload) != {"status": "ok"}:
+        raise SmokeFailure("health check returned an unexpected body")
 
 
 def assert_welcome(

@@ -207,7 +207,9 @@ field; image lifecycle belongs to the paired deployer.
 The release path builds once, resolves one immutable ACR digest, and passes it
 to `infra/scripts/deploy-dual.sh`. The script captures both
 previous immutable images, updates provider and public with unique run/attempt
-revision suffixes, checks live identity/vault bindings and `/healthz`, then runs
+revision suffixes, checks live identity/vault bindings, the fixed `/healthz`
+probe body, and each new revision template's `MOUNT_PROFILE` and
+`MOCK_MODE=false` through the Azure control plane, then runs
 missing/wrong-role/provider-role OIDC, public capability-denial, live model, and one
 host-bound synthetic Preview labs check. It restores **both** old images if any
 update or functional smoke fails.

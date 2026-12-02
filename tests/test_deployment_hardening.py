@@ -147,7 +147,23 @@ elif args[:3] == ["containerapp", "revision", "list"]:
     }}]))
 elif args[:3] == ["containerapp", "revision", "show"]:
     image, _ = current_deployment(name)
-    print(image)
+    query = args[args.index("--query") + 1]
+    if query.endswith(".image"):
+        print(image)
+    elif ".env[]" in query:
+        mount = (
+            "provider_assistant" if name == os.environ["PROVIDER_APP"] else "public"
+        )
+        mock_mode = (
+            os.environ.get("FAKE_MOCK_MODE", "false")
+            if image == os.environ["IMAGE_REF"] else "false"
+        )
+        print(json.dumps([
+            {{"name": "MOUNT_PROFILE", "value": mount, "secret_ref": None}},
+            {{"name": "MOCK_MODE", "value": mock_mode, "secret_ref": None}},
+        ]))
+    else:
+        raise SystemExit(6)
 elif args[:2] == ["containerapp", "update"]:
     image = args[args.index("--image") + 1]
     suffix = args[args.index("--revision-suffix") + 1]
@@ -167,9 +183,7 @@ else:
 import json
 import sys
 
-url = sys.argv[-1]
-mount = "provider_assistant" if "provider.example" in url else "public"
-print(json.dumps({{"status": "ok", "mock_mode": False, "mount_profile": mount}}))
+print(json.dumps({{"status": "ok"}}))
 """,
     )
     _make_executable(
@@ -320,6 +334,19 @@ def test_functional_smoke_failure_rolls_both_mounts_back(tmp_path: Path) -> None
         str(ROOT / "tools" / "smoke_live.py"),
         str(ROOT / "tools" / "smoke_labs.py"),
     ]
+    assert log.read_text().splitlines()[-2:] == [
+        f"{env['PROVIDER_APP']} {env['OLD_PROVIDER']} rb-r-12345-1-p",
+        f"{env['PUBLIC_APP']} {env['OLD_PUBLIC']} rb-r-12345-1-u",
+    ]
+
+
+def test_mock_mode_revision_template_rolls_both_mounts_back(tmp_path: Path) -> None:
+    env, log = _deploy_env(tmp_path)
+    env["FAKE_MOCK_MODE"] = "true"
+    result = subprocess.run([DEPLOY], env=env, text=True, capture_output=True)
+    assert result.returncode == 1
+    assert "MOCK_MODE must be false" in result.stderr
+    assert not (tmp_path / "smoke.log").exists()
     assert log.read_text().splitlines()[-2:] == [
         f"{env['PROVIDER_APP']} {env['OLD_PROVIDER']} rb-r-12345-1-p",
         f"{env['PUBLIC_APP']} {env['OLD_PUBLIC']} rb-r-12345-1-u",

@@ -613,12 +613,17 @@ async def _security_middleware(request: Request, call_next):
     return response
 
 
+_HEALTHZ_BODY = {"status": "ok"}
+
+
 @app.get("/healthz")
 async def healthz() -> dict:
-    return {"status": "ok", "mock_mode": _settings.mock_mode,
-            "auth_mode": _settings.auth_mode.value,
-            "mount_profile": _settings.mount_profile.value,
-            "platform_agent_api_enabled": _settings.platform_agent_api_enabled}
+    """Unauthenticated probe on public ingress: a constant body, never settings.
+
+    Operators verify the booted configuration from the Container Apps revision
+    template through the authenticated Azure control plane instead.
+    """
+    return dict(_HEALTHZ_BODY)
 
 
 def _client_ip(request: Request) -> str:
