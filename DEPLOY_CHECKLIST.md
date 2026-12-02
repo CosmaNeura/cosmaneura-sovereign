@@ -161,8 +161,10 @@ Actions → Variables), so no cloud credentials are stored:
       Enable the labs smoke only after that capability is deliberately granted.
       Have both Clerk tokens ready before starting: those prompts time out after
       120 seconds; the optional fresh record-grant prompt times out after 45.
-- [ ] Check both `/healthz` endpoints: public must report mount `public`, provider
-      must report `provider_assistant`, and both must report `mock_mode=false`.
+- [ ] Check both `/healthz` endpoints return exactly `{"status":"ok"}`. Confirm
+      from each active revision template (`az containerapp revision show`) that
+      `MOUNT_PROFILE` is `public` / `provider_assistant` and `MOCK_MODE=false`;
+      the public probe intentionally discloses no settings.
 - [ ] Keep `SOVEREIGN_DEPLOY_ENABLED` false until the Azure/BAA, exact secret and
       identity boundaries, controlled synthetic mapping, Clerk claims/tokens,
       paired rollback gates, and smoke-time mint exchange pass. A main push
