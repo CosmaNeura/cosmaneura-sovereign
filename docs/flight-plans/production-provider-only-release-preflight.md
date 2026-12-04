@@ -36,6 +36,18 @@ the selected path must publish a separately verified local immutable artifact.
    foundation plan with `github_deploy_enabled=false`, all app/readiness gates
    false, empty image and no bootstrap operator. Review every action; the
    previously observed 16-create plan is historical preparation, not approval.
+   For a first installation that authorizes provider resources only, persist
+   `production_provider_only_foundation=true` with the disabled gates above.
+   The initial plan should contain the dedicated group, registry, provider app
+   environment, logs, vault, runtime identity, three scoped runtime grants and
+   the state guard. Confirm every planned action before applying. Existing
+   staging and dual-mount states retain their public resources.
+
+   The procedures below assume a public vault and public identity exist. A
+   provider-only foundation needs a corresponding release preflight that proves
+   their absence, verifies the provider grants and checks the Core identity
+   binding before publication or activation.
+
 2. From those established foundations, create a fresh normally locked full
    bootstrap plan with only `bootstrap_release_scope=provider-only` and the
    exact reviewed operator object ID. Require only the two temporary role

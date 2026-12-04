@@ -45,6 +45,22 @@ variable "live_apps_enabled" {
   default     = false
 }
 
+variable "production_provider_only_foundation" {
+  description = "Provision only the dedicated provider infrastructure at first production deployment."
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition = !var.production_provider_only_foundation || (
+      var.deployment_environment == "prod" && var.github_deploy_enabled == false &&
+      !var.live_apps_enabled && !var.key_vault_secrets_ready &&
+      (var.bootstrap_operator_object_id == null || var.bootstrap_release_scope == "provider-only")
+    )
+    error_message = "Provider-only foundations require production, disabled dual-app, dual-vault and GitHub deployment gates, and provider-only bootstrap grants."
+  }
+}
+
 variable "production_provider_app_enabled" {
   description = "Separately reviewed production-only provider app creation. Defaults off; cannot be combined with the legacy dual-app gate. Public app creation/config reads and existing foundation resource addresses are unchanged."
   type        = bool

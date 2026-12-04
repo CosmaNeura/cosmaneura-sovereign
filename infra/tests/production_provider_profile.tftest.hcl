@@ -113,8 +113,10 @@ mock_provider "external" {
 }
 
 variables {
-  deployment_environment = "prod"
-  azure_deid_service_id  = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/synthetic-prod/providers/Microsoft.HealthDataAIServices/deidServices/synthetic-deid"
+  github_deploy_enabled               = null
+  production_provider_only_foundation = false
+  deployment_environment              = "prod"
+  azure_deid_service_id               = "/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/synthetic-prod/providers/Microsoft.HealthDataAIServices/deidServices/synthetic-deid"
 }
 
 run "production_defaults_remain_dark_and_omit_athena_credentials" {
@@ -349,9 +351,9 @@ run "provider_only_bootstrap_grants_only_local_push_and_provider_seed" {
   assert {
     condition = (
       azurerm_role_assignment.provider_acr_pull.role_definition_name == "AcrPull" &&
-      azurerm_role_assignment.public_acr_pull.role_definition_name == "AcrPull" &&
+      azurerm_role_assignment.public_acr_pull[0].role_definition_name == "AcrPull" &&
       azurerm_role_assignment.provider_key_vault_secrets.role_definition_name == "Key Vault Secrets User" &&
-      azurerm_role_assignment.public_key_vault_secrets.role_definition_name == "Key Vault Secrets User"
+      azurerm_role_assignment.public_key_vault_secrets[0].role_definition_name == "Key Vault Secrets User"
     )
     error_message = "Bootstrap scope must not change either runtime identity's grants."
   }
@@ -420,4 +422,38 @@ run "provider_only_bootstrap_refuses_dual_app_and_readiness_controls" {
     initial_image_ref       = "cosmaneurasovereignprodregistry.azurecr.io/cosmaneura/sovereign@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
   expect_failures = [var.bootstrap_release_scope]
+}
+
+run "production_provider_only_foundation" {
+  command = plan
+  variables {
+    github_deploy_enabled               = false
+    production_provider_only_foundation = true
+  }
+  assert {
+    condition = (
+      length(azurerm_container_app_environment.public) == 0 &&
+      length(azurerm_log_analytics_workspace.public) == 0 &&
+      length(azurerm_key_vault.public) == 0 &&
+      length(azurerm_user_assigned_identity.public_runtime) == 0 &&
+      length(azurerm_role_assignment.public_acr_pull) == 0 &&
+      length(azurerm_role_assignment.public_key_vault_secrets) == 0 &&
+      length(azurerm_container_app.public) == 0 &&
+      length(azurerm_container_app.sovereign) == 0 &&
+      length(data.external.public_config) == 0 &&
+      azurerm_role_assignment.provider_acr_pull.role_definition_name == "AcrPull" &&
+      azurerm_role_assignment.provider_key_vault_secrets.role_definition_name == "Key Vault Secrets User"
+    )
+    error_message = "Only the dedicated provider foundations and their runtime permissions may be created."
+  }
+}
+
+run "dedicated_foundation_refuses_dual_bootstrap_permissions" {
+  command = plan
+  variables {
+    production_provider_only_foundation = true
+    github_deploy_enabled               = false
+    bootstrap_operator_object_id        = "44444444-4444-4444-8444-444444444444"
+  }
+  expect_failures = [var.production_provider_only_foundation]
 }

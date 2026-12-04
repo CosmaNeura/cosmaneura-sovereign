@@ -29,7 +29,7 @@ output "provider_key_vault" {
 }
 
 output "public_key_vault" {
-  value = azurerm_key_vault.public.name
+  value = try(azurerm_key_vault.public[0].name, null)
 }
 
 output "provider_runtime_identity_client_id" {
@@ -37,7 +37,7 @@ output "provider_runtime_identity_client_id" {
 }
 
 output "public_runtime_identity_client_id" {
-  value = azurerm_user_assigned_identity.public_runtime.client_id
+  value = try(azurerm_user_assigned_identity.public_runtime[0].client_id, null)
 }
 
 output "azure_deid_service_id" {

@@ -16,6 +16,7 @@ COMMON_EXPECTED = {
 }
 PRODUCTION_ONLY = {"azure_deid_service_id"}
 PRODUCTION_OPTIONAL = {
+    "production_provider_only_foundation",
     "production_provider_app_enabled",
     "production_provider_key_vault_secrets_ready",
 }
@@ -89,6 +90,11 @@ def validate(values: dict[str, str], expected_environment: str | None = None) ->
         raise InputError("github_deploy_enabled must be literal true or false")
     if enabled not in {"true", "false"} or ready not in {"true", "false"}:
         raise InputError("deployment gate values must be literal true or false")
+    foundation = values.get("production_provider_only_foundation", "false")
+    if foundation not in {"true", "false"}:
+        raise InputError("production_provider_only_foundation must be literal true or false")
+    if foundation == "true" and (github_deploy_enabled, enabled, ready) != ("false", "false", "false"):
+        raise InputError("provider-only foundations require disabled GitHub, dual-app and dual-vault gates")
     if provider_enabled not in {"true", "false"}:
         raise InputError("production_provider_app_enabled must be literal true or false")
     if provider_ready not in {"true", "false"}:

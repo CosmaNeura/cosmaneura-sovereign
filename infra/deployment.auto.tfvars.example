@@ -23,3 +23,6 @@ initial_image_ref        = ""
 # digest. Keep key_vault_secrets_ready=false because the public vault/app remain
 # out of scope. Public foundations retain their existing addresses; these
 # controls do not authorize or redesign their bootstrap/provisioning.
+
+# First production install without public-site foundations requires github_deploy_enabled=false.
+production_provider_only_foundation = false
