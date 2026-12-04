@@ -58,6 +58,7 @@ resource "azurerm_log_analytics_workspace" "main" {
 # Consumer health data has a different legal/retention regime from provider
 # PHI, so the public mount does not write into the provider workspace.
 resource "azurerm_log_analytics_workspace" "public" {
+  count               = var.production_provider_only_foundation ? 0 : 1
   name                = "${local.public_base_name}-logs"
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
@@ -108,10 +109,11 @@ resource "azurerm_container_app_environment" "main" {
 }
 
 resource "azurerm_container_app_environment" "public" {
+  count                      = var.production_provider_only_foundation ? 0 : 1
   name                       = "${local.public_base_name}-app-environment"
   resource_group_name        = azurerm_resource_group.main.name
   location                   = azurerm_resource_group.main.location
-  log_analytics_workspace_id = azurerm_log_analytics_workspace.public.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.public[0].id
   tags                       = merge(local.resource_tags, { mount = "public" })
 
   lifecycle {
@@ -285,12 +287,12 @@ resource "azurerm_container_app" "public" {
   count                        = var.live_apps_enabled ? 1 : 0
   name                         = "${local.public_base_name}-app"
   resource_group_name          = azurerm_resource_group.main.name
-  container_app_environment_id = azurerm_container_app_environment.public.id
+  container_app_environment_id = azurerm_container_app_environment.public[0].id
   revision_mode                = "Single"
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.public_runtime.id]
+    identity_ids = [azurerm_user_assigned_identity.public_runtime[0].id]
   }
 
   ingress {
@@ -387,13 +389,13 @@ resource "azurerm_container_app" "public" {
     content {
       name                = replace(lower(secret.key), "_", "-")
       key_vault_secret_id = local.public_key_vault_secret_ids[secret.key]
-      identity            = azurerm_user_assigned_identity.public_runtime.id
+      identity            = azurerm_user_assigned_identity.public_runtime[0].id
     }
   }
 
   registry {
     server   = azurerm_container_registry.main.login_server
-    identity = azurerm_user_assigned_identity.public_runtime.id
+    identity = azurerm_user_assigned_identity.public_runtime[0].id
   }
 
   lifecycle {
@@ -479,7 +481,7 @@ resource "azurerm_role_assignment" "github_app_operator" {
 
 resource "azurerm_role_assignment" "github_public_env_operator" {
   count                = local.github_deploy_enabled ? 1 : 0
-  scope                = azurerm_container_app_environment.public.id
+  scope                = azurerm_container_app_environment.public[0].id
   role_definition_name = "Contributor"
   principal_id         = azurerm_user_assigned_identity.ghactions[0].principal_id
 }

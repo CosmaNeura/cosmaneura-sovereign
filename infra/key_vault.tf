@@ -23,6 +23,7 @@ resource "azurerm_user_assigned_identity" "provider_runtime" {
 }
 
 resource "azurerm_user_assigned_identity" "public_runtime" {
+  count               = var.production_provider_only_foundation ? 0 : 1
   name                = "${local.public_base_name}-runtime"
   resource_group_name = azurerm_resource_group.main.name
   location            = azurerm_resource_group.main.location
@@ -56,6 +57,7 @@ resource "azurerm_key_vault" "provider" {
 }
 
 resource "azurerm_key_vault" "public" {
+  count                         = var.production_provider_only_foundation ? 0 : 1
   name                          = "cosmasov${local.environment}public"
   location                      = azurerm_resource_group.main.location
   resource_group_name           = azurerm_resource_group.main.name
@@ -80,9 +82,10 @@ resource "azurerm_role_assignment" "provider_key_vault_secrets" {
 }
 
 resource "azurerm_role_assignment" "public_key_vault_secrets" {
-  scope                = azurerm_key_vault.public.id
+  count                = var.production_provider_only_foundation ? 0 : 1
+  scope                = azurerm_key_vault.public[0].id
   role_definition_name = "Key Vault Secrets User"
-  principal_id         = azurerm_user_assigned_identity.public_runtime.principal_id
+  principal_id         = azurerm_user_assigned_identity.public_runtime[0].principal_id
 }
 
 resource "azurerm_role_assignment" "provider_acr_pull" {
@@ -92,9 +95,10 @@ resource "azurerm_role_assignment" "provider_acr_pull" {
 }
 
 resource "azurerm_role_assignment" "public_acr_pull" {
+  count                = var.production_provider_only_foundation ? 0 : 1
   scope                = azurerm_container_registry.main.id
   role_definition_name = "AcrPull"
-  principal_id         = azurerm_user_assigned_identity.public_runtime.principal_id
+  principal_id         = azurerm_user_assigned_identity.public_runtime[0].principal_id
 }
 
 # These data-plane roles exist only during the explicit bootstrap apply. Run the
@@ -126,7 +130,7 @@ resource "azurerm_role_assignment" "bootstrap_provider_secrets" {
 
 resource "azurerm_role_assignment" "bootstrap_public_secrets" {
   count                = var.bootstrap_operator_object_id == null || var.bootstrap_release_scope == "provider-only" ? 0 : 1
-  scope                = azurerm_key_vault.public.id
+  scope                = azurerm_key_vault.public[0].id
   role_definition_name = "Key Vault Secrets Officer"
   principal_id         = var.bootstrap_operator_object_id
 }
@@ -138,6 +142,6 @@ locals {
   }
   public_key_vault_secret_ids = {
     for name in var.public_secret_vars : name =>
-    "${azurerm_key_vault.public.vault_uri}secrets/${replace(lower(name), "_", "-")}"
+    "${azurerm_key_vault.public[0].vault_uri}secrets/${replace(lower(name), "_", "-")}" if !var.production_provider_only_foundation
   }
 }
