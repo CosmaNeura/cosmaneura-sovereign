@@ -31,7 +31,6 @@ done
 
 acr_scope="$(az acr show --name "$ACR_NAME" --query id --output tsv)"
 provider_vault_scope="$(az keyvault show --name "$PROVIDER_VAULT" --query id --output tsv)"
-public_vault_scope="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
 require_role() {
   local principal="$1" scope="$2" role="$3"
   local count
@@ -48,6 +47,7 @@ require_role() {
 require_role "$BOOTSTRAP_OPERATOR_OBJECT_ID" "$acr_scope" "AcrPush"
 require_role "$BOOTSTRAP_OPERATOR_OBJECT_ID" "$provider_vault_scope" "Key Vault Secrets Officer"
 if [[ "$SOVEREIGN_RELEASE_SCOPE" == "dual" ]]; then
+  public_vault_scope="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
   require_role "$BOOTSTRAP_OPERATOR_OBJECT_ID" "$acr_scope" "Container Registry Tasks Contributor"
   require_role "$BOOTSTRAP_OPERATOR_OBJECT_ID" "$public_vault_scope" "Key Vault Secrets Officer"
 fi

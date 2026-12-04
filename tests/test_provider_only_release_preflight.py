@@ -43,6 +43,13 @@ def vault_id(name):
 
 if args[:2] == ["account", "show"]:
     emit("bab2a709-1fcb-4c87-a9fc-802f7477ec13" if arg("--query") == "id" else {"id":"synthetic"})
+elif args[:2] == ["resource", "list"]:
+    assert arg("--subscription") == "bab2a709-1fcb-4c87-a9fc-802f7477ec13"
+    assert arg("--resource-group") == rg
+    inventory = [acr, provider_vault, base+"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/"+rg+"-runtime",
+                 base+"/providers/Microsoft.App/managedEnvironments/"+rg+"-app-environment",
+                 base+"/providers/Microsoft.OperationalInsights/workspaces/"+rg+"-logs"]
+    emit(inventory + state.get("additional_inventory", []))
 elif args[:2] == ["acr", "show"]:
     emit(acr)
 elif args[:2] == ["identity", "show"]:
@@ -465,3 +472,16 @@ def test_provider_only_scope_cannot_use_remote_acr_bootstrap(tmp_path: Path) -> 
     assert result.returncode == 2, result.stderr
     assert "remote bootstrap is not permitted" in result.stderr
     assert calls(log) == []
+
+@pytest.mark.parametrize("extra", [[], ["unexpected-resource"]])
+def test_dedicated_foundation_requires_exact_live_inventory(tmp_path, extra):
+    repo, env, log = setup(tmp_path, additional_inventory=extra)
+    path = repo / "infra/deployment.auto.tfvars"
+    path.write_text(path.read_text().replace(
+        "production_provider_only_foundation = false", "production_provider_only_foundation = true"
+    ))
+    result = run(repo, env, "verify-key-vault-boundaries.sh")
+    assert (result.returncode == 0) == (not extra), result.stderr
+    invoked = calls(log)
+    assert any(args[:2] == ["resource", "list"] for args in invoked)
+    assert not any("cosmasovprodpublic" in args for args in invoked)

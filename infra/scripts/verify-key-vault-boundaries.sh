@@ -77,20 +77,20 @@ public_expected="$(printf '%s\n' \
   magisterium-api-key | LC_ALL=C sort)"
 
 provider_id="$(az keyvault show --name "$PROVIDER_VAULT" --query id --output tsv)"
-public_id="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
-if [[ -z "$provider_id" || -z "$public_id" || "$provider_id" == "$public_id" ]]; then
-  echo "provider and public vaults must be distinct Azure resources" >&2
-  exit 1
+foundation="$(verify_foundation_layout)"
+[[ -n "$provider_id" ]] || { echo "provider vault missing" >&2; exit 1; }
+if [[ "$foundation" == "paired" ]]; then
+  public_id="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
+  [[ -n "$public_id" && "$public_id" != "$provider_id" ]] || { echo "public vault boundary invalid" >&2; exit 1; }
 fi
 
 verify_vault "$PROVIDER_VAULT" provider_assistant "$provider_expected"
-if [[ "$SOVEREIGN_RELEASE_SCOPE" == "provider-only" ]]; then
-  # Prove the unused public foundation remains empty. Skipping its secrets is
-  # not an assertion that the anonymous runtime is ready to be created.
-  verify_vault "$PUBLIC_VAULT" public ""
-else
+if [[ "$foundation" == "paired" ]]; then
+  if [[ "$SOVEREIGN_RELEASE_SCOPE" == "provider-only" ]]; then
+    public_expected=""
+  fi
   verify_vault "$PUBLIC_VAULT" public "$public_expected"
 fi
 DEPLOYMENT_ENVIRONMENT="$DEPLOYMENT_ENVIRONMENT" \
   "$HERE/verify-runtime-role-boundaries.sh"
-echo "both Key Vault inventories match their exact mount allowlists ($SOVEREIGN_RELEASE_SCOPE)" >&2
+echo "Key Vault inventory matches the verified foundation ($SOVEREIGN_RELEASE_SCOPE)" >&2

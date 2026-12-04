@@ -82,3 +82,7 @@ if (
 print("present" if items else "absent")
 PY
 }
+
+verify_foundation_layout() {
+  python3 "$HERE/verify-dedicated-foundation.py" "$DEPLOYMENT_ENVIRONMENT" "$SOVEREIGN_RELEASE_SCOPE" "$HERE/../deployment.auto.tfvars"
+}
