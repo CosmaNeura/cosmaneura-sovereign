@@ -450,6 +450,14 @@ run "production_provider_only_foundation" {
     condition     = local.provider_runtime_secret_vars == toset(["AZURE_OPENAI_API_KEY", "SOVEREIGN_RECORD_GRANT_SECRET"])
     error_message = "The dedicated provider must omit the Magisterium credential."
   }
+  assert {
+    condition = (
+      length(azurerm_container_app_environment.main.workload_profile) == 1 &&
+      one(azurerm_container_app_environment.main.workload_profile).name == "Consumption" &&
+      one(azurerm_container_app_environment.main.workload_profile).workload_profile_type == "Consumption"
+    )
+    error_message = "The dedicated environment must retain the default Consumption profile Azure creates."
+  }
 }
 
 run "dedicated_foundation_refuses_dual_bootstrap_permissions" {
