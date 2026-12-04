@@ -102,6 +102,17 @@ resource "azurerm_container_app_environment" "main" {
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
   tags                       = local.resource_tags
 
+  # Azure provisions this default on the dedicated environment's first create.
+  dynamic "workload_profile" {
+    for_each = var.production_provider_only_foundation ? [1] : []
+    content {
+      name                  = "Consumption"
+      workload_profile_type = "Consumption"
+      minimum_count         = 0
+      maximum_count         = 0
+    }
+  }
+
   # Deleting the environment can strand or remove every provider revision.
   lifecycle {
     prevent_destroy = true
