@@ -15,7 +15,7 @@ control and a locally built, verified immutable image.
 
 Explicit `SOVEREIGN_RELEASE_SCOPE=provider-only` is accepted only in production.
 It validates provider inputs without reading a public env, requires exactly the
-three production provider secrets and verifies all direct and inherited runtime
+expected provider secrets and verifies all direct and inherited runtime
 grants. A paired foundation also requires its distinct public identity and empty
 public vault. A dedicated foundation requires the exact provider-only resource
 inventory. The provider app must be the sole app in the dedicated group.
@@ -74,7 +74,8 @@ the selected path must publish a separately verified local immutable artifact.
      infra/scripts/verify-key-vault-boundaries.sh
    ```
 
-   The provider env contains exactly three existing `op://Production` references.
+   The dedicated foundation seeds and binds only Azure OpenAI and the record-grant key.
+   The legacy Magisterium reference in the shared env template is never resolved on this path.
    Do not seed/read the public env or add Athena credentials. Keep runtime
    `FEATURE_SESSION_PREP=false` and `SESSION_PREP_CONTEXT_SOURCE=synthetic`.
 4. Persist provider-app and provider-only readiness true, legacy dual-app and

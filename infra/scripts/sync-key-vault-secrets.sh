@@ -17,10 +17,19 @@ case "$MOUNT" in
     EXPECTED_TAG="provider_assistant"
     ENV_FILE="$ROOT/.env.${EXPECTED_ENV_FILE_SUFFIX}.backend"
     SECRET_NAMES=(
-      MAGISTERIUM_API_KEY
       AZURE_OPENAI_API_KEY
       SOVEREIGN_RECORD_GRANT_SECRET
     )
+    # Inspect the production foundation before reading any optional credential.
+    if [[ "$DEPLOYMENT_ENVIRONMENT" == "prod" ]]; then
+      SOVEREIGN_RELEASE_SCOPE=provider-only
+      foundation="$(verify_foundation_layout)"
+    else
+      foundation=paired
+    fi
+    if [[ "$foundation" == "paired" ]]; then
+      SECRET_NAMES+=(MAGISTERIUM_API_KEY)
+    fi
     if [[ "$DEPLOYMENT_ENVIRONMENT" == "staging" ]]; then
       SECRET_NAMES+=(ATHENA_CLIENT_ID ATHENA_CLIENT_SECRET)
     fi

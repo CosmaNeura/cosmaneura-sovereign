@@ -65,9 +65,12 @@ PY
 
 provider_names=(
   azure-openai-api-key
-  magisterium-api-key
   sovereign-record-grant-secret
 )
+foundation="$(verify_foundation_layout)"
+if [[ "$foundation" == "paired" ]]; then
+  provider_names+=(magisterium-api-key)
+fi
 if [[ "$DEPLOYMENT_ENVIRONMENT" == "staging" ]]; then
   provider_names+=(athena-client-id athena-client-secret)
 fi
@@ -77,7 +80,6 @@ public_expected="$(printf '%s\n' \
   magisterium-api-key | LC_ALL=C sort)"
 
 provider_id="$(az keyvault show --name "$PROVIDER_VAULT" --query id --output tsv)"
-foundation="$(verify_foundation_layout)"
 [[ -n "$provider_id" ]] || { echo "provider vault missing" >&2; exit 1; }
 if [[ "$foundation" == "paired" ]]; then
   public_id="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
@@ -93,4 +95,4 @@ if [[ "$foundation" == "paired" ]]; then
 fi
 DEPLOYMENT_ENVIRONMENT="$DEPLOYMENT_ENVIRONMENT" \
   "$HERE/verify-runtime-role-boundaries.sh"
-echo "Key Vault inventory matches the verified foundation ($SOVEREIGN_RELEASE_SCOPE)" >&2
+echo "Key Vault inventory matches exact mount allowlists for the verified foundation ($SOVEREIGN_RELEASE_SCOPE)" >&2

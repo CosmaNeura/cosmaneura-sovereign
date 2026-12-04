@@ -131,7 +131,11 @@ if secret_env != expected_env:
 PY
 }
 
-provider_names=(azure-openai-api-key magisterium-api-key sovereign-record-grant-secret)
+foundation="$(verify_foundation_layout)"
+provider_names=(azure-openai-api-key sovereign-record-grant-secret)
+if [[ "$foundation" == "paired" ]]; then
+  provider_names+=(magisterium-api-key)
+fi
 if [[ "$DEPLOYMENT_ENVIRONMENT" == "staging" ]]; then
   provider_names+=(athena-client-id athena-client-secret)
 fi

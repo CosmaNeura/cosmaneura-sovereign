@@ -211,7 +211,10 @@ locals {
   # The production provider beta does not use Athena. Do not make unused EHR
   # credentials a prerequisite or project them into its app or vault bindings.
   provider_runtime_secret_vars = local.environment == "prod" ? setsubtract(
-    var.sovereign_secret_vars, toset(["ATHENA_CLIENT_ID", "ATHENA_CLIENT_SECRET"]),
+    var.sovereign_secret_vars, setunion(
+      toset(["ATHENA_CLIENT_ID", "ATHENA_CLIENT_SECRET"]),
+      var.production_provider_only_foundation ? toset(["MAGISTERIUM_API_KEY"]) : toset([]),
+    ),
   ) : var.sovereign_secret_vars
 }
 

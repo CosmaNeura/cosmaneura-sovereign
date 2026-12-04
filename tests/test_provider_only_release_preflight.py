@@ -473,15 +473,18 @@ def test_provider_only_scope_cannot_use_remote_acr_bootstrap(tmp_path: Path) -> 
     assert "remote bootstrap is not permitted" in result.stderr
     assert calls(log) == []
 
-@pytest.mark.parametrize("extra", [[], ["unexpected-resource"]])
-def test_dedicated_foundation_requires_exact_live_inventory(tmp_path, extra):
-    repo, env, log = setup(tmp_path, additional_inventory=extra)
+@pytest.mark.parametrize(("extra", "vendor_key"), [([], False), (["unexpected-resource"], False), ([], True)])
+def test_dedicated_foundation_requires_exact_live_inventory(tmp_path, extra, vendor_key):
+    names = ["azure-openai-api-key", "sovereign-record-grant-secret"]
+    if vendor_key:
+        names.append("magisterium-api-key")
+    repo, env, log = setup(tmp_path, additional_inventory=extra, provider_secrets=names)
     path = repo / "infra/deployment.auto.tfvars"
     path.write_text(path.read_text().replace(
         "production_provider_only_foundation = false", "production_provider_only_foundation = true"
     ))
     result = run(repo, env, "verify-key-vault-boundaries.sh")
-    assert (result.returncode == 0) == (not extra), result.stderr
+    assert (result.returncode == 0) == (not extra and not vendor_key), result.stderr
     invoked = calls(log)
     assert any(args[:2] == ["resource", "list"] for args in invoked)
     assert not any("cosmasovprodpublic" in args for args in invoked)
