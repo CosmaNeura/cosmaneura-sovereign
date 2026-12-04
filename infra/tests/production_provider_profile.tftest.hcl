@@ -446,6 +446,10 @@ run "production_provider_only_foundation" {
     )
     error_message = "Only the dedicated provider foundations and their runtime permissions may be created."
   }
+  assert {
+    condition     = local.provider_runtime_secret_vars == toset(["AZURE_OPENAI_API_KEY", "SOVEREIGN_RECORD_GRANT_SECRET"])
+    error_message = "The dedicated provider must omit the Magisterium credential."
+  }
 }
 
 run "dedicated_foundation_refuses_dual_bootstrap_permissions" {

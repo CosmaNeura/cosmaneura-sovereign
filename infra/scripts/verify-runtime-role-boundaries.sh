@@ -5,6 +5,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/deployment-context.sh"
 load_deployment_context
+load_release_scope
 
 RESOURCE_GROUP="${RESOURCE_GROUP:-$EXPECTED_RESOURCE_GROUP}"
 ACR_NAME="${ACR_NAME:-$EXPECTED_ACR_NAME}"
@@ -28,21 +29,13 @@ command -v az >/dev/null || {
 
 acr_scope="$(az acr show --name "$ACR_NAME" --query id --output tsv)"
 provider_vault_scope="$(az keyvault show --name "$PROVIDER_VAULT" --query id --output tsv)"
-public_vault_scope="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
 provider_principal="$(az identity show \
   --resource-group "$RESOURCE_GROUP" --name "$PROVIDER_IDENTITY" \
   --query principalId --output tsv)"
-public_principal="$(az identity show \
-  --resource-group "$RESOURCE_GROUP" --name "$PUBLIC_IDENTITY" \
-  --query principalId --output tsv)"
-
-if [[ -z "$acr_scope" || -z "$provider_vault_scope" || -z "$public_vault_scope" ||
-      -z "$provider_principal" || -z "$public_principal" ||
-      "$provider_vault_scope" == "$public_vault_scope" ||
-      "$provider_principal" == "$public_principal" ]]; then
-  echo "runtime identities and vaults must be nonempty, distinct Azure resources" >&2
-  exit 1
-fi
+foundation="$(verify_foundation_layout)"
+[[ -n "$acr_scope" && -n "$provider_vault_scope" && -n "$provider_principal" ]] || {
+  echo "provider runtime resources missing" >&2; exit 1;
+}
 
 list_direct_roles() {
   # Fetch every direct assignment in the current subscription once per UAI.
@@ -150,47 +143,54 @@ PY
 }
 
 assert_no_group_memberships "$provider_principal"
-assert_no_group_memberships "$public_principal"
-
 provider_assignments="$(list_direct_roles "$provider_principal")"
-public_assignments="$(list_direct_roles "$public_principal")"
-
 provider_expected_roles="$(printf '%s\t%s\n' \
   "AcrPull" "$acr_scope" \
   "Key Vault Secrets User" "$provider_vault_scope" \
   "DeID Realtime Data User" "$DEID_SERVICE_ID")"
-public_expected_roles="$(printf '%s\t%s\n' \
-  "AcrPull" "$acr_scope" \
-  "Key Vault Secrets User" "$public_vault_scope")"
 assert_direct_inventory \
   "$provider_assignments" "$provider_expected_roles" "provider runtime identity"
-assert_direct_inventory \
-  "$public_assignments" "$public_expected_roles" "public runtime identity"
-
 assert_scoped_roles \
   "$provider_principal" "$provider_assignments" "$acr_scope" "AcrPull" "provider ACR"
-assert_scoped_roles \
-  "$public_principal" "$public_assignments" "$acr_scope" "AcrPull" "public ACR"
 assert_scoped_roles \
   "$provider_principal" "$provider_assignments" \
   "$provider_vault_scope" "Key Vault Secrets User" \
   "provider identity/provider vault"
 assert_scoped_roles \
-  "$public_principal" "$public_assignments" "$provider_vault_scope" "" \
-  "public identity/provider vault"
-assert_scoped_roles \
-  "$public_principal" "$public_assignments" \
-  "$public_vault_scope" "Key Vault Secrets User" \
-  "public identity/public vault"
-assert_scoped_roles \
-  "$provider_principal" "$provider_assignments" "$public_vault_scope" "" \
-  "provider identity/public vault"
-assert_scoped_roles \
   "$provider_principal" "$provider_assignments" \
   "$DEID_SERVICE_ID" "DeID Realtime Data User" \
   "provider identity/DeID"
-assert_scoped_roles \
-  "$public_principal" "$public_assignments" "$DEID_SERVICE_ID" "" \
-  "public identity/DeID"
 
-echo "runtime identities satisfy exact mount-specific role boundaries" >&2
+if [[ "$foundation" == "paired" ]]; then
+  public_vault_scope="$(az keyvault show --name "$PUBLIC_VAULT" --query id --output tsv)"
+  public_principal="$(az identity show \
+    --resource-group "$RESOURCE_GROUP" --name "$PUBLIC_IDENTITY" \
+    --query principalId --output tsv)"
+  if [[ -z "$public_vault_scope" || -z "$public_principal" ||
+        "$provider_vault_scope" == "$public_vault_scope" || "$provider_principal" == "$public_principal" ]]; then
+    echo "public identity and vault must be separate" >&2; exit 1
+  fi
+  assert_no_group_memberships "$public_principal"
+  public_assignments="$(list_direct_roles "$public_principal")"
+  public_expected_roles="$(printf '%s\t%s\n' \
+    "AcrPull" "$acr_scope" \
+    "Key Vault Secrets User" "$public_vault_scope")"
+  assert_direct_inventory \
+    "$public_assignments" "$public_expected_roles" "public runtime identity"
+  assert_scoped_roles \
+    "$public_principal" "$public_assignments" "$acr_scope" "AcrPull" "public ACR"
+  assert_scoped_roles \
+    "$public_principal" "$public_assignments" "$provider_vault_scope" "" \
+    "public identity/provider vault"
+  assert_scoped_roles \
+    "$public_principal" "$public_assignments" \
+    "$public_vault_scope" "Key Vault Secrets User" \
+    "public identity/public vault"
+  assert_scoped_roles \
+    "$provider_principal" "$provider_assignments" "$public_vault_scope" "" \
+    "provider identity/public vault"
+  assert_scoped_roles \
+    "$public_principal" "$public_assignments" "$DEID_SERVICE_ID" "" \
+    "public identity/DeID"
+fi
+echo "runtime permissions verified for the selected foundation" >&2

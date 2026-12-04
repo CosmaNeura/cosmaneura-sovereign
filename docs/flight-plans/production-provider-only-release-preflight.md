@@ -15,9 +15,10 @@ control and a locally built, verified immutable image.
 
 Explicit `SOVEREIGN_RELEASE_SCOPE=provider-only` is accepted only in production.
 It validates provider inputs without reading a public env, requires exactly the
-three production provider secrets and an **empty** public vault, still verifies
-both distinct runtime identities and their complete direct/inherited data-plane
-roles, and requires the provider app to be the sole app in this dedicated group.
+expected provider secrets and verifies all direct and inherited runtime
+grants. A paired foundation also requires its distinct public identity and empty
+public vault. A dedicated foundation requires the exact provider-only resource
+inventory. The provider app must be the sole app in the dedicated group.
 Public, unknown, duplicate or unobservable app inventories fail closed. The
 provider's versionless Key Vault/identity/registry bindings retain their existing
 strict verifier. No runtime role, app role, token or mount semantics change.
@@ -43,10 +44,9 @@ the selected path must publish a separately verified local immutable artifact.
    the state guard. Confirm every planned action before applying. Existing
    staging and dual-mount states retain their public resources.
 
-   The procedures below assume a public vault and public identity exist. A
-   provider-only foundation needs a corresponding release preflight that proves
-   their absence, verifies the provider grants and checks the Core identity
-   binding before publication or activation.
+   On a dedicated foundation the provider-only preflight checks the canonical
+   subscription and full group resource inventory, including absence of a public
+   identity and vault. Verify the separate Core identity binding before activation.
 
 2. From those established foundations, create a fresh normally locked full
    bootstrap plan with only `bootstrap_release_scope=provider-only` and the
@@ -74,7 +74,8 @@ the selected path must publish a separately verified local immutable artifact.
      infra/scripts/verify-key-vault-boundaries.sh
    ```
 
-   The provider env contains exactly three existing `op://Production` references.
+   The dedicated foundation seeds and binds only Azure OpenAI and the record-grant key.
+   The legacy Magisterium reference in the shared env template is never resolved on this path.
    Do not seed/read the public env or add Athena credentials. Keep runtime
    `FEATURE_SESSION_PREP=false` and `SESSION_PREP_CONTEXT_SOURCE=synthetic`.
 4. Persist provider-app and provider-only readiness true, legacy dual-app and
@@ -91,7 +92,7 @@ the selected path must publish a separately verified local immutable artifact.
 
    Before first creation this command reports that the live provider boundary
    awaits creation. That warning does not prove a running service. Afterward it
-   verifies the sole provider app and the empty public vault. Neither result
+   verifies the sole provider app and the applicable vault boundaries. Neither result
    substitutes for production Core authorization, synthetic functional smoke,
    persistence/export, alert delivery/recovery or separately authorized go-live.
 
